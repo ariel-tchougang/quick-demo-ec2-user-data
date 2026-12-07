@@ -24,6 +24,7 @@ write_files:
       <body style="font-family: sans-serif; text-align: center; margin-top: 20vh">
         <h1>Hello from region {{ v1.region }} in Availability Zone {{ v1.availability_zone }}</h1>
         <p>Instance {{ v1.instance_id }}, page declared with #cloud-config (no script)</p>
+        <p>Operating system: {{ v1.distro }} {{ v1.distro_version }}</p>
       </body>
       </html>
 

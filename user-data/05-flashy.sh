@@ -30,6 +30,7 @@ imds() {
 
 INSTANCE_ID=$(imds instance-id)
 INSTANCE_TYPE=$(imds instance-type)
+OS=$(. /etc/os-release && echo "$PRETTY_NAME")   # e.g. "Amazon Linux 2023.12.20260724"
 AZ=$(imds placement/availability-zone)
 PUBLIC_IP=$(imds public-ipv4) || PUBLIC_IP="none (private instance)"
 
@@ -80,6 +81,7 @@ cat > /var/www/html/index.html <<EOF
       <div class="title">Your EC2 instance is running!</div>
       <div class="item"><div>Instance ID</div><div class="value">${INSTANCE_ID}</div></div>
       <div class="item"><div>Instance type</div><div class="value">${INSTANCE_TYPE}</div></div>
+      <div class="item"><div>Operating system</div><div class="value">${OS}</div></div>
       <div class="item"><div>Availability Zone</div><div class="value">${AZ}</div></div>
       <div class="item"><div>Public IP</div><div class="value">${PUBLIC_IP}</div></div>
       <div class="item"><div>Current time (your browser)</div><div class="value" id="clock">--:--:--</div></div>

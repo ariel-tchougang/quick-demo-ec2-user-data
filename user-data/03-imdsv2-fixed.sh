@@ -23,6 +23,9 @@ INSTANCE_ID=$(imds instance-id)
 REGION=$(imds placement/region)
 AZ=$(imds placement/availability-zone)
 
+# Operating system name and version, as the distribution describes itself
+OS=$(. /etc/os-release && echo "$PRETTY_NAME")
+
 cat > /var/www/html/index.html <<EOF
 <!DOCTYPE html>
 <html lang="en">
@@ -30,6 +33,7 @@ cat > /var/www/html/index.html <<EOF
 <body style="font-family: sans-serif; text-align: center; margin-top: 20vh">
   <h1>Hello from region ${REGION} in Availability Zone ${AZ}</h1>
   <p>Instance ${INSTANCE_ID}, metadata read with IMDSv2</p>
+  <p>Operating system: ${OS}</p>
 </body>
 </html>
 EOF

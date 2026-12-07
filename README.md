@@ -17,7 +17,9 @@
 | [user-data/05-flashy.sh](user-data/05-flashy.sh) | The finale: card + live clock + weather + QR code. Repaired version of the old `flashy-user-data.txt` |
 | [user-data/06-cloud-config.yaml](user-data/06-cloud-config.yaml) | Bonus: the same page **declared** in `#cloud-config` instead of scripted |
 
-All scripts target **Amazon Linux 2023** (Amazon Linux 2 reached end of support on June 30, 2026).
+The scripts of `user-data/` target **Amazon Linux 2023** (Amazon Linux 2 reached end of support on June 30, 2026). For Debian, Ubuntu, Red Hat Enterprise Linux, AlmaLinux or Rocky Linux, use the same files from `user-data-debian-family/` or `user-data-redhat-family/`: see [Other Linux Distributions](#other-linux-distributions).
+
+Every page also shows the **operating system and its version**, so the class can see which AMI answered.
 
 ### What Was Broken in the Old Files
 
@@ -52,7 +54,7 @@ While it boots (1 to 2 minutes):
 ### 2. The symptom (1 min)
 Open `http://<public IP>` (type **`http://`** explicitly, browsers try HTTPS first).
 
-The page displays: **"Hello from region  in Availability Zone "**: empty values.
+The page displays: **"Hello from region  in Availability Zone "**: empty values. Only the *Operating system* line is filled in: the script reads it from a local file, not from the metadata service.
 
 > **The effect we're after:** everything *looks* fine. Instance running, 2/2 status checks, page served. The failure is **silent**, which is exactly what happens in real life. Ask the class: *"Did the script run? How can we know?"*
 
@@ -108,8 +110,33 @@ Open the pre-launched `flashy-demo` instance in the browser and show the QR code
 ## Optional Variations
 
 - **Prove it's IMDSv1:** launch 02 again with Advanced details > **Metadata version** = *V1 and V2 (token optional)*: the page works. Then explain why AWS now requires V2 by default (and the CloudWatch metric `MetadataNoToken`, used to find IMDSv1 callers before enforcing V2).
-- **`#cloud-config` (2 min):** launch [06-cloud-config.yaml](user-data/06-cloud-config.yaml): same result, no curl, no token. cloud-init already knows the metadata (`cloud-init query --all`). Declarative versus imperative.
+- **`#cloud-config` (2 min):** launch [06-cloud-config.yaml](user-data/06-cloud-config.yaml): same result, no curl, no token. cloud-init already knows the metadata (`cloud-init query --all`). Declarative versus imperative. The OS line comes from cloud-init too, in short form (`amzn 2023`, `ubuntu 24.04`, `rocky 9.9`...), while the scripts show the full name.
 - **Absolute beginners:** start with [01-minimal.sh](user-data/01-minimal.sh) before 02.
+
+## Other Linux Distributions
+
+The demo runs the same way on other AMIs. Take the files with the same numbers from the folder of the family:
+
+| Folder | AMIs | SSH user (if needed) | Session Manager agent |
+|---|---|---|---|
+| [user-data/](user-data/) | Amazon Linux 2023 | `ec2-user` | Preinstalled |
+| [user-data-debian-family/](user-data-debian-family/) | Debian 12/13, Ubuntu Server 24.04 LTS | `admin` (Debian), `ubuntu` (Ubuntu) | Preinstalled on Ubuntu, installed by the scripts on Debian |
+| [user-data-redhat-family/](user-data-redhat-family/) | Red Hat Enterprise Linux, AlmaLinux, Rocky Linux 9/10 | `ec2-user` (RHEL, AlmaLinux), `rocky` (Rocky) | Installed by the scripts |
+
+What changes in the scripts (each file explains it in its header):
+
+- **Debian family:** `apt-get update` first, then the `apache2` package and service (not `httpd`). `DEBIAN_FRONTEND=noninteractive` so that no question blocks the script, and a 5-minute wait for the apt lock, because Ubuntu may run its own updates at first boot. In 06, `defer: true` writes the page after Apache is installed.
+- **Red Hat family:** the same `dnf` and `httpd` as Amazon Linux. In addition, port 80 is opened in **firewalld** if it runs (most cloud images don't run it). **SELinux** is enforcing: a page created in `/var/www/html` gets the right label, but in 06 cloud-init writes it before Apache is installed, hence a `restorecon` in `runcmd`.
+- **Both families:** if the AMI has no **Session Manager agent** (Debian, RHEL, AlmaLinux, Rocky Linux), the script downloads it from the S3 bucket of the instance's Region and starts it, for `amd64` or `arm64` (Graviton). Ubuntu already has it (as a snap): the block is skipped. The Region comes from `cloud-init query v1.region`, not from the metadata service, so 02 stays broken only where we want it to be.
+
+What changes in the demo:
+
+- **Step 1, Metadata version:** Amazon Linux 2023 requires IMDSv2. With another AMI, the wizard may propose *V1 and V2 (token optional)*, and then 02 works and there is no story. Choose Advanced details > **Metadata version** = *V2 only (token required)* explicitly.
+- **Step 1, connection:** nothing changes. Attach the IAM role `quick-demo-ec2-ssm-role` as usual: the scripts install the agent where it's missing, and step 3 uses Session Manager on every AMI. The diagnosis commands are the same: all these AMIs use cloud-init. As a fallback, choose a **key pair**, allow inbound **SSH (22)** from your IP, and connect with instance > **Connect** > **SSH client**, using the user of the table above.
+- **AlmaLinux and Rocky Linux** come from the AWS Marketplace: free, but you accept the terms once per account. **RHEL** adds a license fee per hour, shown in the wizard.
+- The installs take a bit longer than on Amazon Linux: count 2 to 3 minutes before the page is ready.
+
+**Tested** on December 7, 2026, in Docker containers (Amazon Linux 2023, Debian 13, Ubuntu 24.04, Rocky Linux 9, AlmaLinux 9, RHEL 9 UBI), with a fake metadata service that requires the token: every script installs Apache and writes its page with the right OS. 02 shows empty values, and 03 to 05 show the metadata. The Session Manager agent (version 3.3.5828.0) is downloaded from the `eu-central-1` bucket and installed on Debian, Rocky Linux and AlmaLinux, and skipped when the Ubuntu snap is there. The `arm64` packages exist in the bucket. The three `06-cloud-config.yaml` pass `cloud-init schema`. **Not yet tested on EC2:** firewalld and SELinux on a real instance, the Metadata version the wizard proposes for these AMIs, the agent registering with Session Manager, and the jinja lines of 06.
 
 ## Troubleshooting
 
@@ -123,6 +150,11 @@ Open the pre-launched `flashy-demo` instance in the browser and show the QR code
 | Flashy page: weather *unavailable* | wttr.in is a free third-party service (down or rate-limited). The rest of the page still works |
 | Flashy page: no QR code | The browser can't reach cdnjs.cloudflare.com (corporate proxy). The block is hidden automatically |
 | 06: page shows `{{ v1.region }}` literally | The first line isn't exactly `## template: jinja`, or it was lost during the copy |
+| Debian/Ubuntu: `Could not get lock /var/lib/dpkg/lock-frontend` in the log | Ubuntu's own updates held apt for more than 5 minutes. Launch again, or raise `DPkg::Lock::Timeout` |
+| Red Hat family: `403 Forbidden` | SELinux label: the page was moved there instead of being created there. `sudo restorecon -R /var/www/html` |
+| Red Hat family: the page times out, but `systemctl status httpd` is fine | A local firewall blocks port 80. The scripts open it in firewalld; with another firewall, open it there |
+| Debian or Red Hat family: Session Manager *not connected* for several minutes | The agent comes with the user data: it only registers once the script has installed it. Check the IAM role, then the agent download in the system log (Actions > Monitor and troubleshoot > Get system log), or connect with SSH |
+| Another AMI: 02 shows the Region and the AZ | The instance allows IMDSv1. Launch it again with **Metadata version** = *V2 only (token required)* |
 
 ## Rehearsal Checklist
 
@@ -133,10 +165,12 @@ Open the pre-launched `flashy-demo` instance in the browser and show the QR code
 - [ ] Step 5: after Edit user data + start, the page is indeed unchanged.
 - [ ] Out of curiosity, on an instance: `dnf info qrencode` returns *No matching packages* (the root cause of the old flashy).
 - [ ] Time from **Launch** to page available (usually 1 to 2 minutes).
+- [ ] The *Operating system* line shows the AMI you chose.
+- [ ] With another distribution: the steps of [Other Linux Distributions](#other-linux-distributions), on the AMI you plan to use in class.
 
 ## Cost and Cleanup
 
-`t3.micro`: about **$0.01 per hour** (Free Tier eligible depending on the account), plus the 8 GB gp3 root volume.
+`t3.micro`: about **$0.01 per hour** (Free Tier eligible depending on the account), plus the 8 GB gp3 root volume. With RHEL, add the license fee per hour shown in the wizard.
 
 - Terminate `user-data-demo`, `user-data-fixed` and `flashy-demo` (plus any instance from the variations).
 - Delete the **launch-wizard-N** security groups created by the wizard (after the instances are terminated).

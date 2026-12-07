@@ -1,0 +1,49 @@
+## template: jinja
+#cloud-config
+#
+# 06 - Bonus: user data is not only bash.
+# Red Hat Enterprise Linux, AlmaLinux or Rocky Linux 9/10.
+#
+# Same result as 03-imdsv2-fixed.sh, but DECLARED instead of scripted:
+# cloud-init installs the packages, writes the file and runs the commands.
+# No curl, no token: cloud-init already read the instance metadata at boot,
+# and the "## template: jinja" first line lets us use it ({{ v1.xxx }}).
+#
+# The first line MUST be "## template: jinja", the second "#cloud-config".
+# On the instance: "cloud-init query --all" lists every available variable.
+#
+# Red Hat family vs Amazon Linux 2023:
+#   - cloud-init writes the page BEFORE installing httpd. With SELinux
+#     "enforcing", restorecon gives the page the label Apache may read
+#     (otherwise: 403 Forbidden).
+#   - firewalld: if it runs, open port 80 (most cloud images don't run it).
+#   - runcmd installs the Session Manager agent (these AMIs don't include it).
+
+packages:
+  - httpd
+
+write_files:
+  - path: /var/www/html/index.html
+    permissions: "0644"
+    content: |
+      <!DOCTYPE html>
+      <html lang="en">
+      <head><meta charset="utf-8"><title>EC2 cloud-config</title></head>
+      <body style="font-family: sans-serif; text-align: center; margin-top: 20vh">
+        <h1>Hello from region {{ v1.region }} in Availability Zone {{ v1.availability_zone }}</h1>
+        <p>Instance {{ v1.instance_id }}, page declared with #cloud-config (no script)</p>
+        <p>Operating system: {{ v1.distro }} {{ v1.distro_version }}</p>
+      </body>
+      </html>
+
+runcmd:
+  - restorecon -R /var/www/html
+  - systemctl enable --now httpd
+  - if systemctl is-active --quiet firewalld; then firewall-cmd --permanent --add-service=http && firewall-cmd --reload; fi
+  # Session Manager agent, only if the AMI doesn't have it (RHEL, AlmaLinux, Rocky Linux)
+  - |
+    if ! systemctl list-unit-files | grep -q amazon-ssm-agent; then
+      case $(uname -m) in aarch64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
+      dnf install -y "https://s3.{{ v1.region }}.amazonaws.com/amazon-ssm-{{ v1.region }}/latest/linux_${ARCH}/amazon-ssm-agent.rpm"
+      systemctl enable --now amazon-ssm-agent
+    fi

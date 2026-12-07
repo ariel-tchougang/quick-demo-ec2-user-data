@@ -17,7 +17,9 @@
 | [user-data/05-flashy.sh](user-data/05-flashy.sh) | Le final : carte + horloge en direct + météo + QR code. Version réparée de l'ancien `flashy-user-data.txt` |
 | [user-data/06-cloud-config.yaml](user-data/06-cloud-config.yaml) | Bonus : la même page **déclarée** en `#cloud-config` au lieu d'être scriptée |
 
-Tous les scripts visent **Amazon Linux 2023** (Amazon Linux 2 est en fin de support depuis le 30 juin 2026).
+Les scripts de `user-data/` visent **Amazon Linux 2023** (Amazon Linux 2 est en fin de support depuis le 30 juin 2026). Pour Debian, Ubuntu, Red Hat Enterprise Linux, AlmaLinux ou Rocky Linux, prendre les mêmes fichiers dans `user-data-debian-family/` ou `user-data-redhat-family/` : voir [Autres distributions Linux](#autres-distributions-linux).
+
+Chaque page affiche aussi le **système d'exploitation et sa version** : la salle voit quelle AMI a répondu.
 
 ### Ce qui était cassé dans les anciens fichiers
 
@@ -52,7 +54,7 @@ Pendant le démarrage (1 à 2 minutes) :
 ### 2. Le symptôme (1 min)
 Ouvrir `http://<IP publique>` (taper **`http://`** explicitement, les navigateurs tentent d'abord HTTPS).
 
-La page affiche : **« Hello from region  in Availability Zone  »** : valeurs vides.
+La page affiche : **« Hello from region  in Availability Zone  »** : valeurs vides. Seule la ligne *Operating system* est remplie : le script la lit dans un fichier local, pas dans le service de métadonnées.
 
 > **L'effet recherché :** tout *a l'air* de fonctionner. Instance en cours d'exécution, 2/2 status checks, page servie. La panne est **silencieuse**, et c'est exactement ce qui arrive en vrai. Demander à la salle : *« Le script s'est-il exécuté ? Comment le savoir ? »*
 
@@ -108,8 +110,33 @@ Ouvrir l'instance `flashy-demo` pré-lancée dans le navigateur et montrer le QR
 ## Variantes optionnelles
 
 - **Prouver que c'est IMDSv1 :** relancer 02 avec Advanced details > **Metadata version** = *V1 and V2 (token optional)* : la page fonctionne. Puis expliquer pourquoi AWS exige désormais V2 par défaut (et la métrique CloudWatch `MetadataNoToken`, qui sert à trouver les appelants IMDSv1 avant d'imposer V2).
-- **`#cloud-config` (2 min) :** lancer [06-cloud-config.yaml](user-data/06-cloud-config.yaml) : même résultat, sans curl ni jeton. cloud-init connaît déjà les métadonnées (`cloud-init query --all`). Déclaratif contre impératif.
+- **`#cloud-config` (2 min) :** lancer [06-cloud-config.yaml](user-data/06-cloud-config.yaml) : même résultat, sans curl ni jeton. cloud-init connaît déjà les métadonnées (`cloud-init query --all`). Déclaratif contre impératif. La ligne de l'OS vient aussi de cloud-init, en version courte (`amzn 2023`, `ubuntu 24.04`, `rocky 9.9`...), alors que les scripts affichent le nom complet.
 - **Grands débutants :** commencer par [01-minimal.sh](user-data/01-minimal.sh) avant 02.
+
+## Autres distributions Linux
+
+La démo se déroule de la même façon sur d'autres AMI. Prendre les fichiers de même numéro dans le dossier de la famille :
+
+| Dossier | AMI | Utilisateur SSH (si besoin) | Agent Session Manager |
+|---|---|---|---|
+| [user-data/](user-data/) | Amazon Linux 2023 | `ec2-user` | Préinstallé |
+| [user-data-debian-family/](user-data-debian-family/) | Debian 12/13, Ubuntu Server 24.04 LTS | `admin` (Debian), `ubuntu` (Ubuntu) | Préinstallé sur Ubuntu, installé par les scripts sur Debian |
+| [user-data-redhat-family/](user-data-redhat-family/) | Red Hat Enterprise Linux, AlmaLinux, Rocky Linux 9/10 | `ec2-user` (RHEL, AlmaLinux), `rocky` (Rocky) | Installé par les scripts |
+
+Ce qui change dans les scripts (chaque fichier l'explique dans son en-tête) :
+
+- **Famille Debian :** d'abord `apt-get update`, puis le paquet et le service `apache2` (pas `httpd`). `DEBIAN_FRONTEND=noninteractive` pour qu'aucune question ne bloque le script, et 5 minutes d'attente du verrou apt, car Ubuntu peut lancer ses propres mises à jour au premier démarrage. Dans 06, `defer: true` écrit la page après l'installation d'Apache.
+- **Famille Red Hat :** les mêmes `dnf` et `httpd` qu'Amazon Linux. En plus, le port 80 est ouvert dans **firewalld** s'il tourne (la plupart des images cloud ne le lancent pas). **SELinux** est en mode enforcing : une page créée dans `/var/www/html` reçoit le bon label, mais dans 06 cloud-init l'écrit avant l'installation d'Apache, d'où un `restorecon` dans `runcmd`.
+- **Les deux familles :** si l'AMI n'a pas l'**agent Session Manager** (Debian, RHEL, AlmaLinux, Rocky Linux), le script le télécharge depuis le bucket S3 de la Région de l'instance et le démarre, en `amd64` ou `arm64` (Graviton). Ubuntu l'a déjà (en snap) : le bloc est sauté. La Région vient de `cloud-init query v1.region`, pas du service de métadonnées : 02 ne reste cassé que là où on le veut.
+
+Ce qui change dans la démo :
+
+- **Étape 1, Metadata version :** Amazon Linux 2023 exige IMDSv2. Avec une autre AMI, l'assistant peut proposer *V1 and V2 (token optional)*, et alors 02 fonctionne et il n'y a plus d'histoire. Choisir explicitement Advanced details > **Metadata version** = *V2 only (token required)*.
+- **Étape 1, connexion :** rien ne change. Attacher le rôle IAM `quick-demo-ec2-ssm-role` comme d'habitude : les scripts installent l'agent là où il manque, et l'étape 3 utilise Session Manager sur toutes les AMI. Les commandes de diagnostic sont les mêmes : toutes ces AMI utilisent cloud-init. En secours, choisir une **paire de clés**, autoriser **SSH (22)** en entrée depuis votre IP, et se connecter avec instance > **Connect** > **SSH client**, avec l'utilisateur du tableau ci-dessus.
+- **AlmaLinux et Rocky Linux** viennent de l'AWS Marketplace : gratuites, mais il faut accepter les conditions une fois par compte. **RHEL** ajoute une licence facturée à l'heure, affichée dans l'assistant.
+- Les installations sont un peu plus longues que sur Amazon Linux : compter 2 à 3 minutes avant que la page soit prête.
+
+**Testé** le 7 décembre 2026, dans des conteneurs Docker (Amazon Linux 2023, Debian 13, Ubuntu 24.04, Rocky Linux 9, AlmaLinux 9, RHEL 9 UBI), avec un faux service de métadonnées qui exige le jeton : chaque script installe Apache et écrit sa page avec le bon OS. 02 affiche des valeurs vides, et 03 à 05 affichent les métadonnées. L'agent Session Manager (version 3.3.5828.0) est téléchargé depuis le bucket `eu-central-1` et installé sur Debian, Rocky Linux et AlmaLinux, et sauté quand le snap d'Ubuntu est là. Les paquets `arm64` existent dans le bucket. Les trois `06-cloud-config.yaml` passent `cloud-init schema`. **Pas encore testé sur EC2 :** firewalld et SELinux sur une vraie instance, la Metadata version proposée par l'assistant pour ces AMI, l'enregistrement de l'agent auprès de Session Manager, et les lignes jinja de 06.
 
 ## Dépannage
 
@@ -123,6 +150,11 @@ Ouvrir l'instance `flashy-demo` pré-lancée dans le navigateur et montrer le QR
 | Page flashy : météo *unavailable* | wttr.in est un service tiers gratuit (indisponible ou limité). Le reste de la page fonctionne |
 | Page flashy : pas de QR code | Le navigateur n'atteint pas cdnjs.cloudflare.com (proxy d'entreprise). Le bloc est masqué automatiquement |
 | 06 : la page affiche `{{ v1.region }}` tel quel | La première ligne n'est pas exactement `## template: jinja`, ou elle a été perdue au copier-coller |
+| Debian/Ubuntu : `Could not get lock /var/lib/dpkg/lock-frontend` dans le log | Les mises à jour d'Ubuntu ont gardé apt plus de 5 minutes. Relancer, ou augmenter `DPkg::Lock::Timeout` |
+| Famille Red Hat : `403 Forbidden` | Label SELinux : la page a été déplacée là au lieu d'y être créée. `sudo restorecon -R /var/www/html` |
+| Famille Red Hat : la page ne répond pas, mais `systemctl status httpd` est bon | Un pare-feu local bloque le port 80. Les scripts l'ouvrent dans firewalld ; avec un autre pare-feu, l'ouvrir dedans |
+| Famille Debian ou Red Hat : Session Manager *not connected* pendant plusieurs minutes | L'agent arrive avec le user data : il ne s'enregistre qu'une fois installé par le script. Vérifier le rôle IAM, puis le téléchargement de l'agent dans le log système (Actions > Monitor and troubleshoot > Get system log), ou se connecter en SSH |
+| Autre AMI : 02 affiche la Région et l'AZ | L'instance accepte IMDSv1. La relancer avec **Metadata version** = *V2 only (token required)* |
 
 ## Checklist de répétition
 
@@ -133,10 +165,12 @@ Ouvrir l'instance `flashy-demo` pré-lancée dans le navigateur et montrer le QR
 - [ ] Étape 5 : après Edit user data + start, la page est bien inchangée.
 - [ ] Par curiosité, sur une instance : `dnf info qrencode` renvoie *No matching packages* (la cause racine de l'ancien flashy).
 - [ ] Temps entre **Launch** et page disponible (en général 1 à 2 minutes).
+- [ ] La ligne *Operating system* affiche l'AMI choisie.
+- [ ] Avec une autre distribution : les points de [Autres distributions Linux](#autres-distributions-linux), sur l'AMI prévue en cours.
 
 ## Coût et nettoyage
 
-`t3.micro` : environ **0,01 $ de l'heure** (éligible au Free Tier selon le compte), plus le volume racine gp3 de 8 Go.
+`t3.micro` : environ **0,01 $ de l'heure** (éligible au Free Tier selon le compte), plus le volume racine gp3 de 8 Go. Avec RHEL, ajouter la licence à l'heure affichée dans l'assistant.
 
 - Terminer `user-data-demo`, `user-data-fixed` et `flashy-demo` (et les instances des variantes).
 - Supprimer les security groups **launch-wizard-N** créés par l'assistant (une fois les instances terminées).
